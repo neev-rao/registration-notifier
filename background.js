@@ -1,32 +1,36 @@
 const COURSE_URL = 'https://utdirect.utexas.edu/apps/registrar/course_schedule/20269/results/?ccyys=20269&search_type_main=FIELD&fos_fl=C%20S&level=U&x=66&y=19&next_unique=55475';
 let isAlarmActive = false;
 
-chrome.alarms.create('checkCourse', { periodInMinutes: 1 });
+startMonitoring();
 
-chrome.alarms.onAlarm.addListener((alarm) => {
-  if (alarm.name === 'checkCourse') {
-    checkCourse();
+async function startMonitoring() {
+  // Only check if an alarm isn't currently ringing
+  if (!isAlarmActive) {
+    await keepAlive(); // Ensure the Service Worker stays awake
+    await checkCourse();
   }
-});
+  setTimeout(startMonitoring, 5000);
+}
 
 async function checkCourse() {
   try {
     const response = await fetch(COURSE_URL);
     const text = await response.text();
     
+    // Logout check
     if (text.includes("Log In") || text.includes("Duo Security")) {
       triggerLoginAlert();
       return;
     }
 
-    // Looks for unique numbers and captures the status text following them.
+    // List of courses to watch
     const coursesToWatch = [
-      { unique: "55480", target: "open; reserved" }, // Test (always found)
+      { unique: "55480", target: "open; reserved" },      // Test
       { unique: "55480", target: "waitlisted" } // Computer Vision
     ];
 
     coursesToWatch.forEach(course => {
-      // This regex finds the unique number and looks ahead for the status in the next few characters
+      // Looks for the unique and then the next 'Status' table cell
       const regex = new RegExp(`${course.unique}[\\s\\S]*?data-th="Status">\\s*([^<]+)`, "i");
       const match = text.match(regex);
 
@@ -43,6 +47,7 @@ async function checkCourse() {
   }
 }
 
+// ALARM TRIGGER FUNCTIONS
 function triggerLoginAlert() {
   if (isAlarmActive) return;
   isAlarmActive = true;
@@ -58,21 +63,8 @@ function triggerLoginAlert() {
   playAlertSound('juice.mp3'); 
 }
 
-chrome.notifications.onClicked.addListener(() => {
-  isAlarmActive = false;
-  chrome.runtime.sendMessage({ target: 'offscreen', type: 'stop-audio' });
-});
-
-chrome.runtime.onMessage.addListener((msg) => {
-  if (msg.type === 'stop-alarm-request') {
-    isAlarmActive = false;
-    chrome.runtime.sendMessage({ target: 'offscreen', type: 'stop-audio' });
-  }
-});
-
 function triggerAlert(unique, status) {
   if (isAlarmActive) return;
-
   isAlarmActive = true;
 
   chrome.notifications.create({
@@ -86,7 +78,38 @@ function triggerAlert(unique, status) {
   playAlertSound('juice.mp3');
 }
 
+// STOP ALARM LOGIC
+function stopAlarm() {
+  isAlarmActive = false;
+  chrome.runtime.sendMessage({ target: 'offscreen', type: 'stop-audio' });
+  console.log("Alarm stopped by user.");
+}
+
+// Listener for clicking the desktop notification
+chrome.notifications.onClicked.addListener(() => {
+  stopAlarm();
+});
+
+// Listener for clicking the button in your popup.html
+chrome.runtime.onMessage.addListener((msg) => {
+  if (msg.type === 'stop-alarm-request') {
+    stopAlarm();
+  }
+});
+
+// HELPERS
 async function playAlertSound(file) {
+  await keepAlive();
+  chrome.runtime.sendMessage({
+    target: 'offscreen',
+    type: 'play-audio',
+    data: file 
+  });
+}
+
+// Keeps the invisible "offscreen" document alive, 
+// which in turn keeps the Service Worker from sleeping.
+async function keepAlive() {
   const existingContexts = await chrome.runtime.getContexts({
     contextTypes: ['OFFSCREEN_DOCUMENT']
   });
@@ -95,13 +118,7 @@ async function playAlertSound(file) {
     await chrome.offscreen.createDocument({
       url: 'offscreen.html',
       reasons: ['AUDIO_PLAYBACK'],
-      justification: 'Notification for course status'
+      justification: 'Monitoring course status and playing alerts'
     });
   }
-  
-  chrome.runtime.sendMessage({
-    target: 'offscreen',
-    type: 'play-audio',
-    data: file 
-  });
 }
