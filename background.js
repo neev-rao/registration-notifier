@@ -1,8 +1,7 @@
-// const COURSE_URL = 'https://utdirect.utexas.edu/apps/registrar/course_schedule/20269/results/?ccyys=20269&search_type_main=FIELD&fos_fl=C%20S&level=U&x=66&y=19&next_unique=55475';
-const COURSE_URL = 'https://utdirect.utexas.edu/apps/registrar/course_schedule/20269/results/?search_type_main=COURSE&fos_cn=C%20S&course_number=%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20376&kw_referrer=Y&next_unique=55480';
-
 let isAlarmActive = false;
 let isLoopRunning = false; 
+
+chrome.alarms.clearAll();
 
 if (!isLoopRunning) {
   isLoopRunning = true;
@@ -14,15 +13,12 @@ async function startMonitoring() {
   const isEnabled = data.isEnabled !== false;
 
   if (!isEnabled) {
-    console.log("Monitoring OFF. Sleeping...");
     // If the alarm is ringing but the user turned the switch off, kill the noise
     if (isAlarmActive) stopAlarm(); 
   } 
   else if (isAlarmActive) {
-    console.log("Alarm is currently ringing. Skipping check until stopped.");
   } 
   else {
-    console.log("Monitoring is ON. Running check...");
     await keepAlive();
     await checkCourse();
   }
@@ -33,15 +29,6 @@ async function startMonitoring() {
 
 async function checkCourse() {
   try {
-    const response = await fetch(COURSE_URL);
-    const text = await response.text();
-    
-    // Logout check
-    if (text.includes("Log In") || text.includes("Duo Security")) {
-      triggerLoginAlert();
-      return;
-    }
-
     const { courses = [] } = await chrome.storage.local.get('courses');
     
     if (courses.length === 0) {
@@ -49,7 +36,21 @@ async function checkCourse() {
       return;
     }
 
-    courses.forEach(course => {
+    for (const course of courses) {
+      if (!course.url) {
+        console.log(`Skipping legacy course ${course.unique} (No URL found)`);
+        continue;
+      }
+      
+      const response = await fetch(course.url);
+      const text = await response.text();
+      
+      // Stop everything if we're logged out
+      if (text.includes("Log In") || text.includes("Duo Security")) {
+        triggerLoginAlert();
+        return; 
+      }
+
       // Looks for the unique and then the next 'Status' table cell
       const regex = new RegExp(`${course.unique}[\\s\\S]*?data-th="Status">\\s*([^<]+)`, "i");
       const match = text.match(regex);
@@ -58,16 +59,12 @@ async function checkCourse() {
         const scrapedStatus = match[1].replace(/\s+/g, ' ').trim().toLowerCase();
         const targetStatus = course.target.toLowerCase();
 
-        console.log(`Checking Unique ${course.unique}: Found "${scrapedStatus}", Want "${targetStatus}"`);
-
-        if (scrapedStatus === course.target.toLowerCase()) {
+        if (scrapedStatus === targetStatus) {
           triggerAlert(course.unique, scrapedStatus);
+          break;
         }
-      } else {
-        console.log(`Unique ${course.unique} not found on the page.`);
       }
-    });
-
+    }
   } catch (error) {
     console.error("Fetch failed:", error);
   }
@@ -82,7 +79,7 @@ function triggerLoginAlert() {
     type: 'basic',
     iconUrl: 'icon.png',
     title: 'ACTION REQUIRED: Logged Out',
-    message: 'Your UT session expired. Click here to stop the alarm and log back in.',
+    message: 'Your UT session expired. Please log back in to resume monitoring.',
     priority: 2
   });
 
@@ -99,7 +96,7 @@ async function triggerAlert(unique, status) {
     type: 'basic',
     iconUrl: 'icon.png',
     title: 'Class Opened!',
-    message: `Unique ${unique} is now ${status}! Click here to stop the alarm.`,    
+    message: `Unique ${unique} is now ${status}!`,    
     priority: 2
   });
   
@@ -116,10 +113,10 @@ function stopAlarm() {
   console.log("Alarm stopped by user.");
 }
 
-// Listener for clicking the desktop notification
-chrome.notifications.onClicked.addListener(() => {
-  stopAlarm();
-});
+// // Listener for clicking the desktop notification
+// chrome.notifications.onClicked.addListener(() => {
+//   stopAlarm();
+// });
 
 // Listener for clicking toggle buttons
 chrome.runtime.onMessage.addListener((msg) => {
@@ -128,6 +125,17 @@ chrome.runtime.onMessage.addListener((msg) => {
   }
   if (msg.type === 'stop-audio-only') {
     chrome.runtime.sendMessage({ target: 'offscreen', type: 'stop-audio' });
+  }
+  if (msg.type === 'start-audio-only') {
+    if (isAlarmActive) {
+      playAlertSound('juice.mp3');
+    }
+  }
+  if (msg.type === 'toggle-monitoring' && msg.enabled) {
+    if (!isLoopRunning) {
+      isLoopRunning = true;
+      startMonitoring();
+    }
   }
 });
 

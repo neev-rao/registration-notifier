@@ -13,6 +13,11 @@
       display: flex; justify-content: space-between; align-items: center; 
       padding: 10px 0; border-bottom: 1px solid #ddd;
     }
+    .toggle-row.disabled {
+      opacity: 0.5;
+      pointer-events: none;
+      filter: grayscale(1);
+    }
     .toggle-row:last-child { border-bottom: none; }
 
     /* Toggle Switch CSS */
@@ -39,7 +44,7 @@
   </style>
 </head>
 <body>
-  <h3>UT Course Watcher</h3>
+  <h3>UT Course Registration Notifier</h3>
   
   <div class="settings-panel">
     <div class="toggle-row">
@@ -59,12 +64,26 @@
   </div>
 
   <div class="input-group">
-    <input type="text" id="uniqueInput" placeholder="Unique Number">
+    <div style="display: flex; gap: 5px;">
+      <select id="yearInput" style="flex: 2;">
+      <option value="2026">2026</option>
+      <option value="2027">2027</option>
+      </select>
+      <select id="semesterInput" style="flex: 3;">
+      <option value="9">Fall</option>
+      <option value="2">Spring</option>
+      <option value="6">Summer</option>
+      </select>
+    </div>
+    
+    <input type="text" id="uniqueInput" placeholder="Unique (e.g. 55480)">
+    
     <select id="statusInput">
       <option value="open">Open</option>
       <option value="open; reserved">Open; Reserved</option>
       <option value="waitlisted">Waitlisted</option>
     </select>
+    
     <button id="addBtn">Add to Watchlist</button>
   </div>
 
