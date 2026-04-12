@@ -23,22 +23,29 @@ async function checkCourse() {
       return;
     }
 
-    // List of courses to watch
-    const coursesToWatch = [
-      { unique: "55480", target: "open; reserved" },      // Test
-      { unique: "55480", target: "waitlisted" } // Computer Vision
-    ];
+    const { courses = [] } = await chrome.storage.local.get('courses');
+    
+    if (courses.length === 0) {
+      console.log("No courses in watchlist.");
+      return;
+    }
 
-    coursesToWatch.forEach(course => {
+    courses.forEach(course => {
       // Looks for the unique and then the next 'Status' table cell
       const regex = new RegExp(`${course.unique}[\\s\\S]*?data-th="Status">\\s*([^<]+)`, "i");
       const match = text.match(regex);
 
       if (match) {
-        const status = match[1].toLowerCase();
-        if (status.includes(course.target)) {
-          triggerAlert(course.unique, status);
+        const scrapedStatus = match[1].replace(/\s+/g, ' ').trim().toLowerCase();
+        const targetStatus = course.target.toLowerCase();
+
+        console.log(`Checking Unique ${course.unique}: Found "${scrapedStatus}", Want "${targetStatus}"`);
+
+        if (scrapedStatus === course.target.toLowerCase()) {
+          triggerAlert(course.unique, scrapedStatus);
         }
+      } else {
+        console.log(`Unique ${course.unique} not found on the page.`);
       }
     });
 
