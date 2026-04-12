@@ -2,13 +2,29 @@ const COURSE_URL = 'https://utdirect.utexas.edu/apps/registrar/course_schedule/2
 let isAlarmActive = false;
 
 startMonitoring();
+let isLoopRunning = false;
 
 async function startMonitoring() {
-  // Only check if an alarm isn't currently ringing
-  if (!isAlarmActive) {
-    await keepAlive(); // Ensure the Service Worker stays awake
+  if (isLoopRunning) return; 
+  isLoopRunning = true;
+
+  const data = await chrome.storage.local.get('isEnabled');
+  const isEnabled = data.isEnabled !== false;
+
+  if (!isEnabled) {
+    console.log("Monitoring OFF. Sleeping...");
+    // If the alarm is ringing but the user turned the switch off, kill the noise
+    if (isAlarmActive) stopAlarm(); 
+  } 
+  else if (isAlarmActive) {
+    console.log("Alarm is currently ringing. Skipping check until stopped.");
+  } 
+  else {
+    console.log("Monitoring is ON. Running check...");
+    await keepAlive();
     await checkCourse();
   }
+
   setTimeout(startMonitoring, 5000);
 }
 

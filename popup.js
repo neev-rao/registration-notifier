@@ -3,10 +3,31 @@ const statusInput = document.getElementById('statusInput');
 const addBtn = document.getElementById('addBtn');
 const watchlistDiv = document.getElementById('watchlist');
 const stopBtn = document.getElementById('stopBtn');
+const monitoringToggle = document.getElementById('monitoringToggle'); 
 
-// Load list on startup
-renderList();
+// Load the watchlist and toggle state on startup
+async function init() {
+  const { isEnabled } = await chrome.storage.local.get('isEnabled');
+  monitoringToggle.checked = isEnabled !== false;
+  renderList();
+}
 
+init();
+
+// Handle the on/off toggle switch
+monitoringToggle.addEventListener('change', () => {
+  const isEnabled = monitoringToggle.checked;
+  chrome.storage.local.set({ isEnabled });
+  
+  console.log(`Monitoring ${isEnabled ? 'Enabled' : 'Disabled'}`);
+
+  // If you turn it off, automatically kill any ringing alarm
+  if (!isEnabled) {
+    chrome.runtime.sendMessage({ type: 'stop-alarm-request' });
+  }
+});
+
+// Handle adding courses
 addBtn.addEventListener('click', async () => {
   const unique = uniqueInput.value.trim();
   const target = statusInput.value;
@@ -25,6 +46,7 @@ addBtn.addEventListener('click', async () => {
   }
 });
 
+// Handle rendering UI list
 async function renderList() {
   const { courses = [] } = await chrome.storage.local.get('courses');
   watchlistDiv.innerHTML = '';
@@ -39,7 +61,7 @@ async function renderList() {
     watchlistDiv.appendChild(item);
   });
 
-  // Add delete functionality
+  // Handle delete functionality
   document.querySelectorAll('.remove-btn').forEach(btn => {
     btn.onclick = async (e) => {
       const idx = e.target.getAttribute('data-index');
@@ -51,6 +73,7 @@ async function renderList() {
   });
 }
 
+// Handle stop button
 stopBtn.onclick = () => {
   chrome.runtime.sendMessage({ type: 'stop-alarm-request' });
 };
