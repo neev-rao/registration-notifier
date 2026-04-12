@@ -1,13 +1,15 @@
-const COURSE_URL = 'https://utdirect.utexas.edu/apps/registrar/course_schedule/20269/results/?ccyys=20269&search_type_main=FIELD&fos_fl=C%20S&level=U&x=66&y=19&next_unique=55475';
-let isAlarmActive = false;
+// const COURSE_URL = 'https://utdirect.utexas.edu/apps/registrar/course_schedule/20269/results/?ccyys=20269&search_type_main=FIELD&fos_fl=C%20S&level=U&x=66&y=19&next_unique=55475';
+const COURSE_URL = 'https://utdirect.utexas.edu/apps/registrar/course_schedule/20269/results/?search_type_main=COURSE&fos_cn=C%20S&course_number=%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20376&kw_referrer=Y&next_unique=55480';
 
-startMonitoring();
-let isLoopRunning = false;
+let isAlarmActive = false;
+let isLoopRunning = false; 
+
+if (!isLoopRunning) {
+  isLoopRunning = true;
+  startMonitoring();
+}
 
 async function startMonitoring() {
-  if (isLoopRunning) return; 
-  isLoopRunning = true;
-
   const data = await chrome.storage.local.get('isEnabled');
   const isEnabled = data.isEnabled !== false;
 
@@ -25,6 +27,7 @@ async function startMonitoring() {
     await checkCourse();
   }
 
+  // 5 sec timeout
   setTimeout(startMonitoring, 5000);
 }
 
