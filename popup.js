@@ -4,17 +4,20 @@ const addBtn = document.getElementById('addBtn');
 const watchlistDiv = document.getElementById('watchlist');
 const stopBtn = document.getElementById('stopBtn');
 const monitoringToggle = document.getElementById('monitoringToggle'); 
+const soundToggle = document.getElementById('soundToggle');
 
 // Load the watchlist and toggle state on startup
 async function init() {
-  const { isEnabled } = await chrome.storage.local.get('isEnabled');
+  const { isEnabled, isSoundEnabled } = await chrome.storage.local.get(['isEnabled', 
+            'isSoundEnabled']);  
   monitoringToggle.checked = isEnabled !== false;
+  soundToggle.checked = isSoundEnabled !== false;
   renderList();
 }
 
 init();
 
-// Handle the on/off toggle switch
+// Handle the on/off toggle
 monitoringToggle.addEventListener('change', () => {
   const isEnabled = monitoringToggle.checked;
   chrome.storage.local.set({ isEnabled });
@@ -24,6 +27,17 @@ monitoringToggle.addEventListener('change', () => {
   // If you turn it off, automatically kill any ringing alarm
   if (!isEnabled) {
     chrome.runtime.sendMessage({ type: 'stop-alarm-request' });
+  }
+});
+
+// Handle the sound toggle
+soundToggle.addEventListener('change', () => {
+  const isSoundEnabled = soundToggle.checked;
+  chrome.storage.local.set({ isSoundEnabled });
+
+  // If you turn it off, automatically kill sound
+  if (!isSoundEnabled) {
+    chrome.runtime.sendMessage({ type: 'stop-audio-only' });
   }
 });
 

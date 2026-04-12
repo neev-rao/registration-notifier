@@ -86,8 +86,10 @@ function triggerLoginAlert() {
   playAlertSound('juice.mp3'); 
 }
 
-function triggerAlert(unique, status) {
-  if (isAlarmActive) return;
+async function triggerAlert(unique, status) {
+  if (isAlarmActive) {
+    return;
+  }
   isAlarmActive = true;
 
   chrome.notifications.create({
@@ -98,7 +100,10 @@ function triggerAlert(unique, status) {
     priority: 2
   });
   
-  playAlertSound('juice.mp3');
+  const { isSoundEnabled = true } = await chrome.storage.local.get('isSoundEnabled');
+  if (isSoundEnabled) {
+    playAlertSound('juice.mp3');
+  }
 }
 
 // STOP ALARM LOGIC
@@ -113,10 +118,13 @@ chrome.notifications.onClicked.addListener(() => {
   stopAlarm();
 });
 
-// Listener for clicking the button in your popup.html
+// Listener for clicking toggle buttons
 chrome.runtime.onMessage.addListener((msg) => {
   if (msg.type === 'stop-alarm-request') {
     stopAlarm();
+  }
+  if (msg.type === 'stop-audio-only') {
+    chrome.runtime.sendMessage({ target: 'offscreen', type: 'stop-audio' });
   }
 });
 
