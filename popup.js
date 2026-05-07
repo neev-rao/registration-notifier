@@ -70,32 +70,27 @@ addBtn.addEventListener('click', async () => {
     const response = await fetch(courseUrl);
     const text = await response.text();
     
-    // Patterns to extract field (course prefix like C S, M, BIO)
-    const fieldPatterns = [
-      /([A-Z])\s+([A-Z])\s+\d{3}/i,               // "C S 376" with spaces
-      /([A-Z]{2,4})\s+\d{3}/i,                    // "CS 376" no space
-      /data-th="Course">\s*([A-Z]+)\s+\d+/i,      // data-th attribute
-      /Course.*?:\s*([A-Z]{2,4})\s+\d+/i,         // Course: CS 376
-    ];
+    let courseNum = null;
+
+    // Extract Field, Number, and Name from <h2>
+    const h2Regex = /<h2[^>]*>\s*([A-Z]{1,3}|[A-Z]\s[A-Z])\s+([1-9]\d{2}[A-Z]?)\s+([^<]+)<\/h2>/i;
+    const h2Match = text.match(h2Regex);
     
-    for (const pattern of fieldPatterns) {
-      const match = text.match(pattern);
-      if (match) {
-        field = match[0].replace(/\d+/g, '').trim(); // Remove course number
-        break;
-      }
+    if (!h2Match) {
+      throw new Error(`Could not parse standard <h2> header. UT formatting might be weird for this class.`);
     }
-    
+
+    field = h2Match[1].trim();
+    courseNum = h2Match[2];
+    courseName = h2Match[3].trim();
+  
     // Detect level from course number using UT's rank rules:
     // 01-19 = Lower, 20-79 = Upper, 80-99 = Graduate
-    const levelMatch = text.match(/\b([A-Z]{2,4})\s+(\d{3})\b/i);
-    if (levelMatch) {
-      const courseNum = parseInt(levelMatch[2], 10);
-      const rank = courseNum % 100; // Last two digits
-      if (rank >= 80) level = 'G';
-      else if (rank >= 20) level = 'U';
-      else level = 'L';
-    }
+    const numericPart = parseInt(courseNum.replace(/\D/g, ''), 10); 
+    const rank = numericPart % 100;   
+    if (rank >= 80) level = 'G';
+    else if (rank >= 20) level = 'U';
+    else level = 'L';
     
     // Extract course name
     const nameMatch = text.match(/([A-Z\s]+\d{3}\s+[A-Z\s]+)/i);
@@ -103,33 +98,21 @@ addBtn.addEventListener('click', async () => {
       courseName = nameMatch[1].trim();
     }
     
-    // Extract professor ("LAST, FIRST") - look specifically in instructor/faculty context
-    // Avoid matching CSS keywords by checking the context around the match
+    // Extract Professor
+    const profRegex = /data-th="Instructor"[^>]*>([\s\S]*?)<\/td>/i;
+    const profMatch = text.match(profRegex);
     
-    // Try to find instructor in table cell format: data-th="Instructor" 
-    // Pattern: data-th="Instructor">...content...</td>
-    const instructorCellMatch = text.match(/data-th="Instructor">\s*(?:<[^>]*>)*\s*([A-Z][A-Z\s]+,\s*[A-Z][A-Z\s]+)/i);
-    if (instructorCellMatch) {
-      professor = instructorCellMatch[1].trim();
-    }
-    
-    // Fallback: look for pattern after "Instructor:" or "Faculty:" labels
-    if (!professor) {
-      const labelMatch = text.match(/(?:Instructor|Faculty):\s+([A-Z][A-Z]+(?:\s+[A-Z]+)*,\s*[A-Z][A-Z]+(?:\s+[A-Z]+)*)/i);
-      if (labelMatch) {
-        professor = labelMatch[1].trim();
-      }
-    }
-    
-    // Extra safety: exclude known false positives (CSS/HTML keywords)
-    const blocklist = ['width', 'initial', 'normal', 'none', 'auto', 'fixed', 'absolute', 'relative', 'static', 'display', 'border'];
-    if (professor && blocklist.some(keyword => professor.toLowerCase().includes(keyword))) {
+    if (profMatch) {
+      const rawProf = profMatch[1].trim();
+      // If there is text left, save it. Otherwise, null. Sometimes, professor is blank.
+      professor = rawProf ? rawProf : null;
+    } else {
       professor = null;
     }
     
     console.log(`Auto-detected: field=${field}, level=${level}, name=${courseName}, prof=${professor} for ${unique}`);
   } catch (e) {
-    console.warn(`Could not auto-detect field/level for ${unique}:`, e);
+    console.warn(`Could not auto-detect for ${unique}:`, e.message);
   }
   
   const { courses = [] } = await chrome.storage.local.get('courses');
@@ -187,8 +170,10 @@ async function renderList() {
     btn.onclick = async (e) => {
       const idx = e.target.getAttribute('data-index');
       const { courses = [] } = await chrome.storage.local.get('courses');
-      courses.splice(idx, 1);
+      const removedUnique = courses[idx].unique;
+      courses.splice(idx, 1); //
       await chrome.storage.local.set({ courses });
+      chrome.runtime.sendMessage({ type: 'course-removed', unique: removedUnique });
       renderList();
     };
   });

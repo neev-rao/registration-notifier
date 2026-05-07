@@ -1,4 +1,5 @@
 let isAlarmActive = false;
+let activeAlarmUnique = null; // Tracks which course triggered the alarm, if any
 let isLoopRunning = false; 
 
 chrome.alarms.clearAll();
@@ -225,6 +226,7 @@ async function triggerAlert(unique, status) {
     return;
   }
   isAlarmActive = true;
+  activeAlarmUnique = unique;
 
   chrome.notifications.create({
     type: 'basic',
@@ -243,6 +245,7 @@ async function triggerAlert(unique, status) {
 // STOP ALARM LOGIC
 function stopAlarm() {
   isAlarmActive = false;
+  activeAlarmUnique = null;
   chrome.runtime.sendMessage({ target: 'offscreen', type: 'stop-audio' });
   console.log("Alarm stopped by user.");
 }
@@ -263,6 +266,11 @@ chrome.runtime.onMessage.addListener((msg) => {
   if (msg.type === 'start-audio-only') {
     if (isAlarmActive) {
       playAlertSound('juice.mp3');
+    }
+  }
+  if (msg.type === 'course-removed') {
+    if (isAlarmActive && activeAlarmUnique === msg.unique) {
+      stopAlarm();
     }
   }
   if (msg.type === 'toggle-monitoring' && msg.enabled) {
