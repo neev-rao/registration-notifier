@@ -36,38 +36,172 @@ async function checkCourse() {
       return;
     }
 
-    for (const course of courses) {
-      if (!course.url) {
-        console.log(`Skipping legacy course ${course.unique} (No URL found)`);
-        continue;
-      }
-      
-      const response = await fetch(course.url);
-      const text = await response.text();
-      
-      // Stop everything if we're logged out
-      if (text.includes("Log In") || text.includes("Duo Security")) {
-        triggerLoginAlert();
-        return; 
-      }
-
-      // Looks for the unique and then the next 'Status' table cell
-      const regex = new RegExp(`${course.unique}[\\s\\S]*?data-th="Status">\\s*([^<]+)`, "i");
-      const match = text.match(regex);
-
-      if (match) {
-        const scrapedStatus = match[1].replace(/\s+/g, ' ').trim().toLowerCase();
-        const targetStatus = course.target.toLowerCase();
-
-        if (scrapedStatus === targetStatus) {
-          triggerAlert(course.unique, scrapedStatus);
-          break;
-        }
-      }
+    // Group courses by (semester, field, level) for batch fetching
+    const batches = groupCoursesByFilter(courses);
+    console.log(`Grouped ${courses.length} courses into ${batches.length} batches`);
+    
+    for (const batch of batches) {
+      await fetchBatch(batch);
     }
   } catch (error) {
-    console.error("Fetch failed:", error);
+    console.error("Check course failed:", error);
   }
+}
+
+// Group courses by filter combination (semester + field + level)
+function groupCoursesByFilter(courses) {
+  const batches = [];
+  
+  for (const course of courses) {
+    if (!course.unique) continue;
+    
+    // Determine batch key: use filter if available, otherwise individual
+    let batchKey;
+    let baseUrl;
+    let isLegacy = false;
+    
+    if (course.field && course.level) {
+      // Batch mode: group by field+level
+      // Build correct UT Direct filter URL
+      // UT uses + for spaces: "C S" -> "C+S"
+      const encodedField = course.field.replace(/\s/g, '+');
+      batchKey = `${course.semester}|${course.field}|${course.level}`;
+      baseUrl = `https://utdirect.utexas.edu/apps/registrar/course_schedule/${course.semester}/results/?ccyys=${course.semester}&search_type_main=FIELD&fos_fl=${encodedField}&level=${course.level}&x=60&y=3`;
+    } else {
+      // Legacy mode: individual URL (each course gets its own batch)
+      batchKey = `legacy|${course.unique}|${course.semester}`;
+      baseUrl = course.url;
+      isLegacy = true;
+    }
+    
+    let batch = batches.find(b => b.key === batchKey);
+    if (!batch) {
+      batch = { 
+        key: batchKey, 
+        baseUrl, 
+        semester: course.semester,
+        field: course.field,
+        level: course.level,
+        isLegacy,
+        targets: [] 
+      };
+      batches.push(batch);
+    }
+    
+    batch.targets.push({
+      unique: course.unique,
+      target: course.target.toLowerCase()
+    });
+  }
+  
+  return batches;
+}
+
+// Fetch a batch of courses using filter URL with pagination
+async function fetchBatch(batch) {
+  let url = batch.baseUrl;
+  let pageCount = 0;
+  const maxPages = 10; // Safety limit to prevent infinite loops
+  
+  const seenNext = new Set();
+  while (url && pageCount < maxPages) {
+    pageCount++;
+    console.log(`Fetching batch page ${pageCount}: ${url}`);
+    
+    try {
+      const response = await fetch(url);
+      const text = await response.text();
+      
+      // Check for login expiry
+      if (text.includes("Log In") || text.includes("Duo Security")) {
+        triggerLoginAlert();
+        return;
+      }
+      
+      // Parse all courses from this page
+      const pageCourses = parseCourseTable(text);
+      
+      if (pageCourses.length === 0) {
+        console.log("No courses found on page, ending pagination");
+        break;
+      }
+      
+      // Check each parsed course against our targets
+      for (const parsedCourse of pageCourses) {
+        const match = batch.targets.find(t => t.unique === parsedCourse.unique);
+        if (match && parsedCourse.status === match.target) {
+          triggerAlert(parsedCourse.unique, parsedCourse.status);
+          return; // Stop after first alert
+        }
+      }
+      
+      // For legacy (individual) courses, only check first page
+      if (batch.isLegacy) {
+        console.log("Legacy course - only checking first page");
+        break;
+      }
+      
+      // Extract next_unique for pagination (batch mode only)
+      const nextUnique = extractNextUnique(text);
+      if (nextUnique) {
+        if (seenNext.has(nextUnique)) {
+          console.log(`Repeated next_unique ${nextUnique} meaning reached end, ending pagination`);
+          break;
+        }
+        seenNext.add(nextUnique);
+
+        // Remove any existing next_unique/previous_unique params before adding new one
+        let baseUrl = url.split('?')[0];
+        let params = new URLSearchParams(url.split('?')[1] || '');
+        params.delete('next_unique');
+        params.delete('previous_unique');
+        params.set('next_unique', nextUnique);
+        url = `${baseUrl}?${params.toString()}`;
+      } else {
+        url = null; // No more pages
+      }
+      
+    } catch (error) {
+      console.error(`Fetch failed for batch page ${pageCount}:`, error);
+      break;
+    }
+  }
+  
+  if (pageCount >= maxPages) {
+    console.warn(`Reached max pages (${maxPages}) for batch`);
+  }
+}
+
+// Parse course table from HTML response (results page format)
+function parseCourseTable(html) {
+  const courses = [];
+  
+  // Match rows with unique in <a> tag and status
+  // Format: <td data-th="Unique"><a href="...">55305</a></td>...<td data-th="Status">Open</td>
+  const rowRegex = /data-th="Unique">\s*<a[^>]*>(\d+)<\/a>[\s\S]*?data-th="Status">\s*([^<]+)/gi;
+  let match;
+  
+  while ((match = rowRegex.exec(html)) !== null) {
+    courses.push({
+      unique: match[1],
+      status: match[2].replace(/\s+/g, ' ').trim().toLowerCase()
+    });
+  }
+  
+  return courses;
+}
+
+// Extract next_unique cursor from pagination links
+function extractNextUnique(html) {
+  // Find the actual "Next" pagination link if present
+  const nextLinkMatch = html.match(/<a[^>]+href="[^"]*[?&]next_unique=(\d+)[^"]*"[^>]*>\s*(?:Next|›|&gt;|»)?\s*<\/a>/i);
+  if (nextLinkMatch) {
+    return nextLinkMatch[1];
+  }
+
+  // Fallback to the last next_unique in the page if the link text isn't available
+  const matches = [...html.matchAll(/next_unique=(\d+)/gi)];
+  return matches.length ? matches[matches.length - 1][1] : null;
 }
 
 // ALARM TRIGGER FUNCTIONS

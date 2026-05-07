@@ -59,6 +59,47 @@ addBtn.addEventListener('click', async () => {
 
   const semesterCode = `${year}${sem}`;
   const courseUrl = `https://utdirect.utexas.edu/apps/registrar/course_schedule/${semesterCode}/${unique}/`;
+  
+  // Fetch the course page to auto-detect field and level for batch queries
+  let field = null;
+  let level = null;
+  
+  try {
+    const response = await fetch(courseUrl);
+    const text = await response.text();
+    
+    // Patterns to extract field (course prefix like C S, M, BIO)
+    const fieldPatterns = [
+      /([A-Z])\s+([A-Z])\s+\d{3}/i,               // "C S 376" with spaces
+      /([A-Z]{2,4})\s+\d{3}/i,                    // "CS 376" no space
+      /data-th="Course">\s*([A-Z]+)\s+\d+/i,      // data-th attribute
+      /Course.*?:\s*([A-Z]{2,4})\s+\d+/i,         // Course: CS 376
+    ];
+    
+    for (const pattern of fieldPatterns) {
+      const match = text.match(pattern);
+      if (match) {
+        field = match[0].replace(/\d+/g, '').trim(); // Remove course number
+        break;
+      }
+    }
+    
+    // Detect level from course number using UT's rank rules:
+    // 01-19 = Lower, 20-79 = Upper, 80-99 = Graduate
+    const levelMatch = text.match(/\b([A-Z]{2,4})\s+(\d{3})\b/i);
+    if (levelMatch) {
+      const courseNum = parseInt(levelMatch[2], 10);
+      const rank = courseNum % 100; // Last two digits
+      if (rank >= 80) level = 'G';
+      else if (rank >= 20) level = 'U';
+      else level = 'L';
+    }
+    
+    console.log(`Auto-detected: field=${field}, level=${level} for ${unique}`);
+  } catch (e) {
+    console.warn(`Could not auto-detect field/level for ${unique}:`, e);
+  }
+  
   const { courses = [] } = await chrome.storage.local.get('courses');
   
   const validCourses = courses.filter(c => c.url);
@@ -70,7 +111,14 @@ addBtn.addEventListener('click', async () => {
   );
   
   if (!isDuplicate) {
-    validCourses.push({ unique, target, url: courseUrl, semester: semesterCode });
+    validCourses.push({ 
+      unique, 
+      target, 
+      url: courseUrl, 
+      semester: semesterCode,
+      field: field,
+      level: level
+    });
     await chrome.storage.local.set({ courses: validCourses });
     uniqueInput.value = '';
     renderList();
@@ -86,8 +134,14 @@ async function renderList() {
     if (course.unique) {
       const item = document.createElement('div');
       item.className = 'course-item';
+      
+      // Show field/level if auto-detected
+      const filterInfo = course.field && course.level 
+        ? ` [${course.field} ${course.level}]` 
+        : '';
+      
       item.innerHTML = `
-      <span><strong>${course.unique}</strong> (${course.target})</span>
+      <span><strong>${course.unique}</strong> (${course.target})${filterInfo}</span>
       <button class="remove-btn" data-index="${index}">Remove</button>
       `;
       watchlistDiv.appendChild(item);
