@@ -63,6 +63,8 @@ addBtn.addEventListener('click', async () => {
   // Fetch the course page to auto-detect field and level for batch queries
   let field = null;
   let level = null;
+  let courseName = null;
+  let professor = null;
   
   try {
     const response = await fetch(courseUrl);
@@ -95,7 +97,37 @@ addBtn.addEventListener('click', async () => {
       else level = 'L';
     }
     
-    console.log(`Auto-detected: field=${field}, level=${level} for ${unique}`);
+    // Extract course name
+    const nameMatch = text.match(/([A-Z\s]+\d{3}\s+[A-Z\s]+)/i);
+    if (nameMatch) {
+      courseName = nameMatch[1].trim();
+    }
+    
+    // Extract professor ("LAST, FIRST") - look specifically in instructor/faculty context
+    // Avoid matching CSS keywords by checking the context around the match
+    
+    // Try to find instructor in table cell format: data-th="Instructor" 
+    // Pattern: data-th="Instructor">...content...</td>
+    const instructorCellMatch = text.match(/data-th="Instructor">\s*(?:<[^>]*>)*\s*([A-Z][A-Z\s]+,\s*[A-Z][A-Z\s]+)/i);
+    if (instructorCellMatch) {
+      professor = instructorCellMatch[1].trim();
+    }
+    
+    // Fallback: look for pattern after "Instructor:" or "Faculty:" labels
+    if (!professor) {
+      const labelMatch = text.match(/(?:Instructor|Faculty):\s+([A-Z][A-Z]+(?:\s+[A-Z]+)*,\s*[A-Z][A-Z]+(?:\s+[A-Z]+)*)/i);
+      if (labelMatch) {
+        professor = labelMatch[1].trim();
+      }
+    }
+    
+    // Extra safety: exclude known false positives (CSS/HTML keywords)
+    const blocklist = ['width', 'initial', 'normal', 'none', 'auto', 'fixed', 'absolute', 'relative', 'static', 'display', 'border'];
+    if (professor && blocklist.some(keyword => professor.toLowerCase().includes(keyword))) {
+      professor = null;
+    }
+    
+    console.log(`Auto-detected: field=${field}, level=${level}, name=${courseName}, prof=${professor} for ${unique}`);
   } catch (e) {
     console.warn(`Could not auto-detect field/level for ${unique}:`, e);
   }
@@ -117,7 +149,9 @@ addBtn.addEventListener('click', async () => {
       url: courseUrl, 
       semester: semesterCode,
       field: field,
-      level: level
+      level: level,
+      name: courseName,
+      professor: professor
     });
     await chrome.storage.local.set({ courses: validCourses });
     uniqueInput.value = '';
@@ -135,13 +169,13 @@ async function renderList() {
       const item = document.createElement('div');
       item.className = 'course-item';
       
-      // Show field/level if auto-detected
-      const filterInfo = course.field && course.level 
-        ? ` [${course.field} ${course.level}]` 
-        : '';
+      // Build hover tooltip with course info
+      const tooltip = course.name && course.professor 
+        ? `${course.name} - ${course.professor}` 
+        : (course.name || course.professor || '');
       
       item.innerHTML = `
-      <span><strong>${course.unique}</strong> (${course.target})${filterInfo}</span>
+      <span class="course-span" data-tooltip="${tooltip}"><strong>${course.unique}</strong> (${course.target})</span>
       <button class="remove-btn" data-index="${index}">Remove</button>
       `;
       watchlistDiv.appendChild(item);
